@@ -1,4 +1,11 @@
+import re
+
+
 PAIRSAM_FORMAT_VERSION = "1.0.0"
+
+
+def is_sam_tag(tag):
+    return re.fullmatch(r"[A-Za-z][A-Za-z0-9]", tag) is not None
 
 PAIRSAM_SEP = "\t"
 PAIRSAM_SEP_ESCAPE = r"\t"

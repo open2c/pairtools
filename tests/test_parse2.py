@@ -3,10 +3,44 @@ import os
 import sys
 
 import pytest
+from click.testing import CliRunner
+
+from pairtools.cli import cli
 
 import subprocess
 
 testdir = os.path.dirname(os.path.realpath(__file__))
+
+
+@pytest.fixture
+def sam_tag_inputs(tmp_path):
+    sam = tmp_path / "tags.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\n"
+        "@SQ\tSN:chr1\tLN:1000\n"
+        "r1\t65\tchr1\t10\t60\t4M\t=\t20\t0\tACGT\tIIII\txz:Z:left\tAS:i:30\ta3:i:1\n"
+        "r1\t129\tchr1\t20\t60\t4M\t=\t10\t0\tACGT\tIIII\txz:Z:right\tAS:i:40\ta3:i:2\n"
+    )
+    chromsizes = tmp_path / "chrom.sizes"
+    chromsizes.write_text("chr1\t1000\n")
+    return ["-c", str(chromsizes), str(sam)]
+
+
+@pytest.mark.parametrize("command", ["parse", "parse2"])
+def test_parse_reads_lowercase_sam_tags(command, sam_tag_inputs):
+    result = CliRunner().invoke(cli, [command, "--add-columns", "xz,AS,a3,mapq", *sam_tag_inputs])
+    assert result.exit_code == 0, result.output
+    columns = next(line for line in result.stdout.splitlines() if line.startswith("#columns:"))
+    row = next(line for line in result.stdout.splitlines() if not line.startswith("#"))
+    assert columns.split()[-8:] == ["xz1", "xz2", "AS1", "AS2", "a31", "a32", "mapq1", "mapq2"]
+    assert row.split("\t")[-8:] == ["left", "right", "30", "40", "1", "2", "60", "60"]
+
+
+@pytest.mark.parametrize("tag", ["1a", "a_", "éa"])
+def test_parse_rejects_invalid_sam_tags(tag, sam_tag_inputs):
+    result = CliRunner().invoke(cli, ["parse2", "--add-columns", tag, *sam_tag_inputs])
+    assert result.exit_code == 1
+    assert str(result.exception) == f"{tag} is not a valid extra column"
 
 
 def test_mock_pysam_parse2_read():
