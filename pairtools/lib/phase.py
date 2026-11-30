@@ -7,6 +7,34 @@ def get_chrom_phase(chrom, phase_suffixes):
         return "!", chrom
 
 
+def phase_chromosome_header(header, phase_suffixes):
+    """Collapse pairs chromosome names and retain the largest length per name."""
+    phased_header = []
+    chromsizes = {}
+    for line in header:
+        field, _, value = line.partition(":")
+        if field == "#chromsize":
+            chrom, length = value.split()
+            _, chrom = get_chrom_phase(chrom, phase_suffixes)
+            length = int(length)
+            if chrom in chromsizes:
+                position, previous_length = chromsizes[chrom]
+                length = max(length, previous_length)
+                phased_header[position] = f"#chromsize: {chrom} {length}"
+            else:
+                position = len(phased_header)
+                phased_header.append(f"#chromsize: {chrom} {length}")
+            chromsizes[chrom] = position, length
+            continue
+        if field == "#chromosomes":
+            chroms = dict.fromkeys(
+                get_chrom_phase(chrom, phase_suffixes)[1] for chrom in value.split()
+            )
+            line = "#chromosomes: " + " ".join(chroms)
+        phased_header.append(line)
+    return phased_header
+
+
 def phase_side_XB(chrom, XB, AS, XS, phase_suffixes):
 
     phase, chrom_base = get_chrom_phase(chrom, phase_suffixes)

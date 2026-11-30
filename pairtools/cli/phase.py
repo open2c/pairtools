@@ -5,7 +5,7 @@ import re, fnmatch
 from ..lib import fileio, pairsam_format, headerops
 from . import cli, common_io_options
 
-from ..lib.phase import phase_side_XB, phase_side_XA
+from ..lib.phase import phase_chromosome_header, phase_side_XB, phase_side_XA
 
 UTIL_NAME = "pairtools_phase"
 
@@ -58,6 +58,8 @@ def phase(
     Diploid genome is the genome with two set of the chromosome variants,
     where each chromosome has one of two suffixes (phase-suffixes)
     corresponding to the genome version (phase-suffixes).
+    The suffixes are removed from chromosome names in the pairs header.
+    If two names collapse to one, the header uses the larger chromosome size.
 
     By default, phasing adds two additional columns with phase 0, 1 or "." (unpahsed).
 
@@ -114,6 +116,8 @@ def phase_py(
     )
 
     header, body_stream = headerops.get_header(instream)
+    if phase_suffixes:
+        header = phase_chromosome_header(header, phase_suffixes)
     header = headerops.append_new_pg(header, ID=UTIL_NAME, PN=UTIL_NAME)
     old_column_names = headerops.extract_column_names(header)
 
