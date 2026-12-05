@@ -151,7 +151,7 @@ UTIL_NAME = "pairtools_parse2"
     default="",
     help="Report extra columns describing alignments "
     "Possible values (can take multiple values as a comma-separated "
-    "list): a SAM tag (any pair of uppercase letters) or {}.".format(
+    "list): a SAM tag (a letter followed by a letter or digit) or {}.".format(
         ", ".join(pairsam_format.EXTRA_COLUMNS)
     ),
 )
@@ -271,7 +271,7 @@ def parse2_py(
     add_columns = [col for col in add_columns.split(",") if col]
     for col in add_columns:
         if not (
-            (col in pairsam_format.EXTRA_COLUMNS) or (len(col) == 2 and col.isupper())
+            (col in pairsam_format.EXTRA_COLUMNS) or pairsam_format.is_sam_tag(col)
         ):
             raise Exception("{} is not a valid extra column".format(col))
 

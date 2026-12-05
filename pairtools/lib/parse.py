@@ -84,7 +84,7 @@ def streaming_classify(
     elif not isinstance(add_columns, list):
         raise ValueError(f"Unknown type of add_columns: {type(add_columns)}")
 
-    sam_tags = [col for col in add_columns if len(col) == 2 and col.isupper()]
+    sam_tags = [col for col in add_columns if pairsam_format.is_sam_tag(col)]
     store_seq = "seq" in add_columns
 
     ### Compile readID transformation:
