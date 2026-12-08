@@ -41,7 +41,7 @@ classifiers = [
 [project.optional-dependencies]
 test = [
   'pytest',
-  'pytest-flake8',
+  'flake8',
   'pytest-cov',
 ]
 
