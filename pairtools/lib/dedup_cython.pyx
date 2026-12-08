@@ -70,9 +70,16 @@ cdef class OnlineDuplicateDetector(object):
             firstret = self.rm[:self.low]
             retainMask = (np.asarray(firstret) == False)
             del firstret
-            ret = []
-            for ar in [self.c1, self.c2, self.p1, self.p2, self.s1, self.s2]:
-                ret.append(np.asarray(ar)[:self.low][retainMask])
+            # Memoryview attributes cannot be put in a list literal directly
+            # (newer Cython versions raise a compile error), so convert them first
+            ret = [
+                np.asarray(self.c1)[:self.low][retainMask],
+                np.asarray(self.c2)[:self.low][retainMask],
+                np.asarray(self.p1)[:self.low][retainMask],
+                np.asarray(self.p2)[:self.low][retainMask],
+                np.asarray(self.s1)[:self.low][retainMask],
+                np.asarray(self.s2)[:self.low][retainMask],
+            ]
         self.c1 = self.c1[self.low:]
         self.c2 = self.c2[self.low:]
         self.p1 = self.p1[self.low:]
