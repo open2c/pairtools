@@ -336,6 +336,190 @@ def _contact_areas_trans(min_dist, max_dist, region_length1, region_length2):
     )
 
 
+def read_blacklist(blacklist):
+    """Read and normalise a blacklist of genomic intervals to be excluded.
+
+    Parameters
+    ----------
+    blacklist : str, path-like or pd.DataFrame
+        A path to a BED file (the first three columns are used; comment, "track" and
+        "browser" lines are skipped) or a DataFrame with "chrom", "start" and "end"
+        columns. Coordinates are 0-based, half-open, as in BED.
+
+    Returns
+    -------
+    pd.DataFrame
+        Sorted, non-overlapping intervals with "chrom", "start" and "end" columns.
+    """
+    if isinstance(blacklist, pd.DataFrame):
+        bl = blacklist[["chrom", "start", "end"]].copy()
+    else:
+        bl = pd.read_table(
+            blacklist,
+            header=None,
+            usecols=[0, 1, 2],
+            names=["chrom", "start", "end"],
+            comment="#",
+            dtype={"chrom": str},
+        )
+        bl = bl[~bl["chrom"].str.startswith(("track", "browser"))]
+    bl = bl.dropna().astype({"start": np.int64, "end": np.int64})
+    bl = bl[bl["end"] > bl["start"]]
+    if len(bl) == 0:
+        return bl.reset_index(drop=True)
+    return bioframe.merge(bl)[["chrom", "start", "end"]]
+
+
+def _blacklist_by_chrom(blacklist):
+    return {
+        chrom: (g["start"].values.astype(np.int64), g["end"].values.astype(np.int64))
+        for chrom, g in blacklist.groupby("chrom")
+    }
+
+
+def _make_blacklist_filter(blacklist):
+    """Return a function that drops pairs with either side inside the blacklist.
+
+    Positions in pairs are 1-based, while the blacklist is 0-based half-open (BED),
+    so a pair at position p is masked if start <= p - 1 < end.
+    """
+    by_chrom = _blacklist_by_chrom(blacklist)
+
+    def masked(chroms, pos):
+        out = np.zeros(len(pos), dtype=bool)
+        zero_based = np.asarray(pos).astype(np.int64) - 1
+        for chrom, (starts, ends) in by_chrom.items():
+            sel = np.flatnonzero(chroms == chrom)
+            if len(sel) == 0:
+                continue
+            idx = np.searchsorted(starts, zero_based[sel], side="right") - 1
+            valid = idx >= 0
+            hit = np.zeros(len(sel), dtype=bool)
+            hit[valid] = zero_based[sel][valid] < ends[idx[valid]]
+            out[sel] = hit
+        return out
+
+    def filter_f(pairs_df):
+        keep = ~(
+            masked(pairs_df["chrom1"].values, pairs_df["pos1"].values)
+            | masked(pairs_df["chrom2"].values, pairs_df["pos2"].values)
+        )
+        return pairs_df[keep]
+
+    return filter_f
+
+
+def _unmasked_segments(chrom, start, end, blacklist_by_chrom):
+    """Parts of the region chrom:start-end that are not covered by the blacklist."""
+    mask_starts, mask_ends = blacklist_by_chrom.get(
+        chrom, (np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64))
+    )
+    overlapping = (mask_ends > start) & (mask_starts < end)
+    mask_starts = np.maximum(mask_starts[overlapping], start)
+    mask_ends = np.minimum(mask_ends[overlapping], end)
+    seg_starts = np.r_[start, mask_ends]
+    seg_ends = np.r_[mask_starts, end]
+    nonempty = seg_ends > seg_starts
+    return seg_starts[nonempty], seg_ends[nonempty]
+
+
+def _contact_areas_with_gaps(min_dist, max_dist, seg_starts, seg_ends):
+    """Number of locus pairs separated by [min_dist, max_dist) with both loci
+    inside the given non-overlapping segments of one region.
+
+    For segments S_1..S_n this is the sum of the within-segment areas, plus the
+    areas between all pairs of segments S_k, S_l with k < l. Pairs of loci in
+    different segments are included, i.e. they still count as cis.
+    """
+    min_dist = np.asarray(min_dist, dtype=float)[:, None]
+    max_dist = np.asarray(max_dist, dtype=float)[:, None]
+    seg_starts = np.asarray(seg_starts, dtype=float)
+    seg_ends = np.asarray(seg_ends, dtype=float)
+
+    area = contact_areas_same_reg(
+        min_dist, max_dist, (seg_ends - seg_starts)[None, :]
+    ).sum(axis=1)
+
+    k, l = np.triu_indices(len(seg_starts), k=1)
+    for chunk in np.array_split(np.arange(len(k)), max(1, len(k) // 20000)):
+        kk, ll = k[chunk], l[chunk]
+        area += _contact_areas_diff_reg(
+            min_dist,
+            max_dist,
+            seg_starts[kk][None, :],
+            seg_ends[kk][None, :],
+            seg_starts[ll][None, :],
+            seg_ends[ll][None, :],
+        ).sum(axis=1)
+    return np.maximum(area, 0)
+
+
+def _n_bp2_with_blacklist(sc, trans_counts, blacklist):
+    """Normalisation (n_bp2) for cis scaling and trans levels counting only
+    bases outside of the blacklist."""
+    region_cols = ["chrom1", "start1", "end1"]
+    if (sc["end1"] < 0).any() or (
+        trans_counts is not None
+        and ((trans_counts["end1"] < 0).any() or (trans_counts["end2"] < 0).any())
+    ):
+        raise ValueError(
+            "The blacklist can only be used if the ends of all regions are known: "
+            "provide regions or chromsizes, or a .pairs file with chromsizes in the header."
+        )
+    by_chrom = _blacklist_by_chrom(blacklist)
+
+    bins = sc[["min_dist", "max_dist"]].drop_duplicates().reset_index(drop=True)
+    areas = []
+    for chrom, start, end in sc[region_cols].drop_duplicates().itertuples(index=False):
+        seg_starts, seg_ends = _unmasked_segments(chrom, start, end, by_chrom)
+        areas.append(
+            pd.DataFrame(
+                {
+                    "chrom1": chrom,
+                    "start1": start,
+                    "end1": end,
+                    "min_dist": bins["min_dist"].values,
+                    "max_dist": bins["max_dist"].values,
+                    "n_bp2": _contact_areas_with_gaps(
+                        bins["min_dist"].values,
+                        bins["max_dist"].values,
+                        seg_starts,
+                        seg_ends,
+                    ),
+                }
+            )
+        )
+    keys = region_cols + ["min_dist", "max_dist"]
+    cis_n_bp2 = sc[keys].merge(pd.concat(areas), on=keys, how="left")["n_bp2"].values
+
+    trans_n_bp2 = None
+    if trans_counts is not None:
+        unmasked_len = {}
+        for chrom, start, end in pd.concat(
+            [
+                trans_counts[["chrom1", "start1", "end1"]].set_axis(
+                    ["chrom", "start", "end"], axis=1
+                ),
+                trans_counts[["chrom2", "start2", "end2"]].set_axis(
+                    ["chrom", "start", "end"], axis=1
+                ),
+            ]
+        ).drop_duplicates().itertuples(index=False):
+            seg_starts, seg_ends = _unmasked_segments(chrom, start, end, by_chrom)
+            unmasked_len[(chrom, start, end)] = (seg_ends - seg_starts).sum()
+        len1 = [
+            unmasked_len[r]
+            for r in trans_counts[["chrom1", "start1", "end1"]].itertuples(index=False)
+        ]
+        len2 = [
+            unmasked_len[r]
+            for r in trans_counts[["chrom2", "start2", "end2"]].itertuples(index=False)
+        ]
+        trans_n_bp2 = np.asarray(len1) * np.asarray(len2)
+
+    return cis_n_bp2, trans_n_bp2
+
+
 def compute_scaling(
     pairs,
     regions=None,
@@ -347,6 +531,7 @@ def compute_scaling(
     keep_unassigned=False,
     filter_f=None,
     nproc_in=4,
+    blacklist=None,
 ):
     """
     Compute the contact-frequency-vs-distance (aka "scaling") curve from a table of contacts.
@@ -375,6 +560,14 @@ def compute_scaling(
         A function that to filter contacts. Default is None.
     nproc_in : int, optional
         Number of processes to use for reading pairs file. Default is 1.
+    blacklist : str, path-like, pd.DataFrame or None, optional
+        Genomic intervals to exclude, e.g. the ENCODE blacklist: a path to a BED file or
+        a DataFrame with "chrom", "start" and "end" columns (0-based, half-open).
+        Pairs with either side inside these intervals are dropped (before `filter_f`
+        is applied), and the normalisation `n_bp2` is computed counting only the bases
+        outside of them. Pairs that span a blacklisted gap within a region still
+        count as cis. The ends of all regions must be known, i.e. regions or
+        chromsizes must be available. Default is None.
 
     Returns
     -------
@@ -405,6 +598,19 @@ def compute_scaling(
             "pairs must be either a path to a pairs file or a pd.DataFrame"
         )
 
+    if blacklist is not None:
+        blacklist = read_blacklist(blacklist)
+        if len(blacklist) == 0:
+            blacklist = None
+    if blacklist is not None:
+        blacklist_filter_f = _make_blacklist_filter(blacklist)
+        user_filter_f = filter_f
+        filter_f = (
+            (lambda df: user_filter_f(blacklist_filter_f(df)))
+            if user_filter_f
+            else blacklist_filter_f
+        )
+
     sc, trans_counts = None, None
     for pairs_chunk in [pairs_df] if isinstance(pairs_df, pd.DataFrame) else pairs_df:
         if filter_f:
@@ -431,15 +637,24 @@ def compute_scaling(
     #             raise ValueError('regions must be provided as a dict or chrom-indexed Series of chromsizes or as a bedframe.')
 
     sc.reset_index(inplace=True)
-    sc["n_bp2"] = contact_areas_same_reg(
-        sc["min_dist"], sc["max_dist"], sc["end1"] - sc["start1"]
-    )
-
     if not ignore_trans:
         trans_counts.reset_index(inplace=True)
-        trans_counts["n_bp2"] = (trans_counts["end1"] - trans_counts["start1"]) * (
-            trans_counts["end2"] - trans_counts["start2"]
+
+    if blacklist is None:
+        sc["n_bp2"] = contact_areas_same_reg(
+            sc["min_dist"], sc["max_dist"], sc["end1"] - sc["start1"]
         )
+
+        if not ignore_trans:
+            trans_counts["n_bp2"] = (trans_counts["end1"] - trans_counts["start1"]) * (
+                trans_counts["end2"] - trans_counts["start2"]
+            )
+    else:
+        sc["n_bp2"], trans_n_bp2 = _n_bp2_with_blacklist(
+            sc, None if ignore_trans else trans_counts, blacklist
+        )
+        if not ignore_trans:
+            trans_counts["n_bp2"] = trans_n_bp2
 
     return sc, trans_counts
 

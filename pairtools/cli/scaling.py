@@ -52,9 +52,27 @@ UTIL_NAME = "pairtools_scaling"
     required=False,
     help="Number of bins to split the distance range in log10-space, specified per a factor of 10 difference.",
 )
+@click.option(
+    "--blacklist",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    required=False,
+    help="Path to a BED file with regions to exclude, e.g. the ENCODE blacklist. "
+    "Pairs with either side in these regions are dropped, and the normalisation (n_bp2) "
+    "counts only the bases outside of them. Pairs spanning an excluded gap within a "
+    "region are still counted as cis. The ends of the regions must be known, "
+    "i.e. chromsizes must be present in the .pairs header, or --view provided.",
+)
 @common_io_options
 def scaling(
-    input_path, output, view, chunksize, dist_range, n_dist_bins_decade, **kwargs
+    input_path,
+    output,
+    view,
+    chunksize,
+    dist_range,
+    n_dist_bins_decade,
+    blacklist,
+    **kwargs,
 ):
     """Calculate pairs scalings.
 
@@ -66,12 +84,26 @@ def scaling(
     Output is .tsv file with scaling stats (both cis scalings and trans levels).
     """
     scaling_py(
-        input_path, output, view, chunksize, dist_range, n_dist_bins_decade, **kwargs
+        input_path,
+        output,
+        view,
+        chunksize,
+        dist_range,
+        n_dist_bins_decade,
+        blacklist=blacklist,
+        **kwargs,
     )
 
 
 def scaling_py(
-    input_path, output, view, chunksize, dist_range, n_dist_bins_decade, **kwargs
+    input_path,
+    output,
+    view,
+    chunksize,
+    dist_range,
+    n_dist_bins_decade,
+    blacklist=None,
+    **kwargs,
 ):
 
     if len(input_path) == 0:
@@ -101,6 +133,7 @@ def scaling_py(
         dist_range=dist_range,
         n_dist_bins_decade=n_dist_bins_decade,
         chunksize=chunksize,
+        blacklist=blacklist,
     )
     summary_stats = pd.concat([cis_scalings, trans_levels])
 
