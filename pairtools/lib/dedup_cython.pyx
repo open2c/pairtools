@@ -71,8 +71,13 @@ cdef class OnlineDuplicateDetector(object):
             retainMask = (np.asarray(firstret) == False)
             del firstret
             ret = []
-            for ar in [self.c1, self.c2, self.p1, self.p2, self.s1, self.s2]:
-                ret.append(np.asarray(ar)[:self.low][retainMask])
+            arrays = [
+                np.asarray(self.c1), np.asarray(self.c2),
+                np.asarray(self.p1), np.asarray(self.p2),
+                np.asarray(self.s1), np.asarray(self.s2),
+            ]
+            for ar in arrays:
+                ret.append(ar[:self.low][retainMask])
         self.c1 = self.c1[self.low:]
         self.c2 = self.c2[self.low:]
         self.p1 = self.p1[self.low:]
