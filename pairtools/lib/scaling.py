@@ -14,6 +14,8 @@ def geomprog(factor, start=1):
 
 
 def _geomrange(start, end, factor, endpoint):
+    if start <= 0 or factor <= 1:
+        raise ValueError("geomrange requires start > 0 and factor > 1")
     prev = np.nan
     for i in geomprog(factor, start):
         x = int(round(i))
