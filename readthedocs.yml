@@ -19,7 +19,7 @@ build:
     python: "3.10"
   jobs:
     post_create_environment:
-      - pip install numpy cython pysam
+      - pip install numpy "cython<3.3" pysam
       - pip install --no-build-isolation -e .[doc]
       - python -c "import pairtools.lib.dedup_cython"
 
