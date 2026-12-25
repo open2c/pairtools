@@ -698,7 +698,7 @@ class PairCounter(Mapping):
         """
         for key in self.filters.keys():
             if key == "no_filter":
-                df_filtered = df.copy()
+                df_filtered = df
             else:
                 condition = self.filters[key]
                 filter_passed = evaluate_df(
@@ -745,14 +745,13 @@ class PairCounter(Mapping):
                 mask_dups = df_mapped["duplicate"]
             else:
                 mask_dups = df_mapped["pair_type"] == "DD"
-            df_dups = df_mapped[mask_dups]
-            dups_count = df_dups.shape[0]
+            dups_count = int(mask_dups.sum())
             self._stat[key]["total_dups"] += int(dups_count)
             self._stat[key]["total_nodups"] += int(mapped_count - dups_count)
 
             df_nodups = df_mapped.loc[~mask_dups, :]
             mask_cis = df_nodups["chrom1"] == df_nodups["chrom2"]
-            df_cis = df_nodups.loc[mask_cis, :].copy()
+            df_cis = df_nodups.loc[mask_cis, ["pos1", "pos2", "strand1", "strand2"]].copy()
 
             # Count pairs per chromosome:
             for (chrom1, chrom2), chrom_count in (
@@ -789,8 +788,8 @@ class PairCounter(Mapping):
             self._stat[key]["cis_40kb+"] += int(np.sum(dist >= 40000))
 
             ### Add by-tile dups
-            if key == "no_filter" and self._save_bytile_dups and (df_dups.shape[0] > 0):
-                bytile_dups = analyse_bytile_duplicate_stats(df_dups)
+            if key == "no_filter" and self._save_bytile_dups and dups_count:
+                bytile_dups = analyse_bytile_duplicate_stats(df_mapped[mask_dups])
                 self._bytile_dups = self._bytile_dups.add(
                     bytile_dups, fill_value=0
                 ).astype(int)
