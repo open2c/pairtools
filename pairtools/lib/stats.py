@@ -13,12 +13,13 @@ logger = get_logger()
 
 
 def parse_number(s):
-    if s.isdigit():
+    try:
         return int(s)
-    elif s.replace(".", "", 1).isdigit():
-        return float(s)
-    else:
-        return s   
+    except ValueError:
+        try:
+            return float(s)
+        except ValueError:
+            return s
 
 
 def flat_dict_to_nested(input_dict, sep='/'):
