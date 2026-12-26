@@ -1113,6 +1113,9 @@ def estimate_library_complexity(nseq, ndup, nopticaldup=0):
             "All the sequences are duplicates. Do you run complexity estimation on duplicates file?"
         )
         return 0
+    # With no non-optical duplicates the estimated library size is unbounded.
+    if ndup == 0:
+        return float("inf")
     seq_to_complexity = special.lambertw(-np.exp(-1 / u) / u).real + 1 / u
     complexity = float(nseq / seq_to_complexity)  # clean np.int64 data type
     return complexity
