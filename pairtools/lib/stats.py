@@ -140,7 +140,7 @@ def is_str_keyed_dict(d):
     if not isinstance(d, dict):
         return False
 
-    for k,v in d.keys():
+    for k,v in d.items():
         if not isinstance(k, str):
             return False
         if isinstance(v, dict):
@@ -181,7 +181,7 @@ def swap_levels_nested_dict(nested_dict, level1, level2, sep='/'):
         return out
     
     elif is_str_keyed_dict(nested_dict):
-        out = nested_dict_to_flat(nested_dict, sep=sep)
+        out = {tuple(k.split(sep)): v for k, v in nested_dict.items()}
         out = swap_levels_nested_dict(out, level1, level2)
         out = {sep.join(k):v for k,v in out.items()}
         return out
