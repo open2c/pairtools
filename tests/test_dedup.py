@@ -237,3 +237,54 @@ def test_mock_pairsam(setup_dedup):
         assert len(empty_dedup_pairs) == 0
 
     tmpdir.cleanup()
+
+
+@pytest.mark.parametrize("backend", ["scipy", "sklearn", "cython"])
+@pytest.mark.parametrize(
+    "extra_col_pairs",
+    [
+        [("phase1", "phase2")],
+        [("phase1", "phase1"), ("phase2", "phase2")],
+    ],
+)
+def test_extra_col_pair(tmp_path, backend, extra_col_pairs):
+    if backend == "sklearn":
+        pytest.importorskip("sklearn")
+
+    body = [
+        ["r1", "chr1", "100", "chr1", "500", "+", "+", "UU", "0", "1"],
+        ["r2", "chr1", "100", "chr1", "500", "+", "+", "UU", "0", "1"],
+        ["r3", "chr1", "100", "chr1", "500", "+", "+", "UU", "1", "0"],
+        ["r4", "chr1", "100", "chr1", "500", "+", "+", "UU", "0", "0"],
+        ["r5", "chr1", "900", "chr1", "990", "+", "-", "UU", "1", "."],
+        ["r6", "chr1", "900", "chr2", "990", "-", "-", "UU", ".", "."],
+        ["r7", "chr1", "900", "chr2", "990", "-", "-", "UU", ".", "."],
+        ["r8", "chr2", "300", "chr2", "400", "-", "+", "UU", ".", "1"],
+    ]
+    pairs_path = tmp_path / "phased.pairs"
+    pairs_path.write_text(
+        "## pairs format v1.0.0\n"
+        "#sorted: chr1-chr2-pos1-pos2\n"
+        "#shape: upper triangle\n"
+        "#columns: readID chrom1 pos1 chrom2 pos2 strand1 strand2 pair_type phase1 phase2\n"
+        + "".join("\t".join(row) + "\n" for row in body)
+    )
+    out_path = tmp_path / "nodups.pairs"
+    dups_path = tmp_path / "dups.pairs"
+
+    command = ["python", "-m", "pairtools", "dedup", str(pairs_path)]
+    command += ["--backend", backend, "-o", str(out_path)]
+    command += ["--output-dups", str(dups_path)]
+    for col1, col2 in extra_col_pairs:
+        command += ["--extra-col-pair", col1, col2]
+    subprocess.check_output(command)
+
+    def read_ids(path):
+        return [
+            l.split("\t")[0]
+            for l in path.read_text().splitlines()
+            if not l.startswith("#")
+        ]
+
+    assert read_ids(out_path) == ["r1", "r3", "r4", "r5", "r6", "r8"]
+    assert read_ids(dups_path) == ["r2", "r7"]
