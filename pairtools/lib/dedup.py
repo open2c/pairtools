@@ -298,66 +298,6 @@ def _cluster_pairs(
     return df_mapped
 
 
-def _cluster_pairs_nonmatching_col_pairs(
-    df_mapped,
-    col_pairs,
-    p1,
-    p2,
-    r,
-    method,
-    n_proc,
-    backend,
-):
-    groups_left = (
-        df_mapped[col_pairs[:, 0]]
-        .drop_duplicates()
-        .reset_index(drop=True)
-        .reset_index()
-        .rename(columns={"index": "group"})
-    )
-
-    df_mapped = df_mapped.merge(groups_left, how="left", on=list(col_pairs[:, 0]))
-
-    groups_right = (
-        df_mapped[col_pairs[:, 1]]
-        .drop_duplicates()
-        .reset_index(drop=True)
-        .reset_index()
-        .rename(columns={"index": "group"})
-    )
-
-    df_mapped = df_mapped.merge(
-        groups_right, on=list(col_pairs[:, 1]), suffixes=["_left", "_right"]
-    )
-
-    components = []
-    maxcluster_id = 0
-
-    for name, group in df_mapped.groupby("group_left"):
-        group = group[group["group_right"] == name]
-        a_mat = _make_adj_mat(
-            group[[p1, p2]],
-            size=group.shape[0],
-            r=r,
-            method=method,
-            n_proc=n_proc,
-            backend=backend,
-        )
-        components.append(
-            pd.Series(
-                name="cluster_id",
-                index=group.index,
-                data=connected_components(a_mat, directed=False)[1] + maxcluster_id,
-            )
-        )
-        maxcluster_id = components[-1].max()
-
-    df_mapped["cluster_id"] = pd.concat(components)
-    df_mapped.drop(columns=["group_left", "group_right"], inplace=True)
-
-    return df_mapped
-
-
 def _dedup_chunk(
     df,
     r,
@@ -438,29 +378,19 @@ def _dedup_chunk(
             + extra_col_pairs
         )
 
-        if (col_pairs[:, 0] == col_pairs[:, 1]).all():
-            df_mapped = _cluster_pairs(
-                df_mapped,
-                col_pairs[:, 0],
-                p1,
-                p2,
-                r,
-                method,
-                n_proc,
-                backend,
-            )
+        # Duplicates must agree in every listed column:
+        cols = list(dict.fromkeys(col_pairs.ravel()))
 
-        else:
-            df_mapped = _cluster_pairs_nonmatching_col_pairs(
-                df_mapped,
-                col_pairs,
-                p1,
-                p2,
-                r,
-                method,
-                n_proc,
-                backend,
-            )
+        df_mapped = _cluster_pairs(
+            df_mapped,
+            cols,
+            p1,
+            p2,
+            r,
+            method,
+            n_proc,
+            backend,
+        )
 
     mask_dups = df_mapped["cluster_id"].duplicated()
     df_mapped.loc[mask_dups, "duplicate"] = True
