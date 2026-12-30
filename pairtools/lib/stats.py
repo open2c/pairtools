@@ -768,7 +768,11 @@ class PairCounter(Mapping):
             self._stat[key]["trans"] += df_nodups.shape[0] - df_cis.shape[0]
 
             # Count cis distance frequencies:
-            dist = np.abs(df_cis["pos2"].values - df_cis["pos1"].values)
+            # Unsigned coordinates can wrap before abs for reverse-order pairs.
+            dist = np.abs(
+                df_cis["pos2"].to_numpy(dtype=np.int64)
+                - df_cis["pos1"].to_numpy(dtype=np.int64)
+            )
 
             df_cis.loc[:, "bin_idx"] = (
                 np.searchsorted(self._dist_bins, dist, "right") - 1
